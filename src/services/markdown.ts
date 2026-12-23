@@ -52,3 +52,28 @@ export function blankOut(file: string, ranges: Range[]): string {
   }
   return file;
 }
+
+/** Applies a function to the text of a card, leaving out all code. */
+export function mapOutsideCode(
+  text: string,
+  fn: (text: string) => string
+): string {
+  const code = fencedCodeRanges(text);
+  for (const match of text.matchAll(
+    /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g
+  )) {
+    const start = match.index;
+    if (!inRanges(code, start)) {
+      code.push({ start, end: start + match[0].length });
+    }
+  }
+  code.sort((a, b) => a.start - b.start);
+
+  let result = "";
+  let offset = 0;
+  for (const { start, end } of code) {
+    result += fn(text.slice(offset, start)) + text.slice(start, end);
+    offset = end;
+  }
+  return result + fn(text.slice(offset));
+}

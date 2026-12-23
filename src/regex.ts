@@ -5,7 +5,6 @@ export class Regex {
   wikiImageLinks: RegExp;
   markdownImageLinks: RegExp;
   wikiAudioLinks: RegExp;
-  htmlImgTags: RegExp;
   orphanIds: RegExp;
   tagHierarchy: RegExp;
   flashscardsWithTag: RegExp;
@@ -23,14 +22,14 @@ export class Regex {
 
     // Supported images https://publish.obsidian.md/help/How+to/Embed+files
     this.wikiImageLinks =
-      /!\[\[(.*\.(?:png|jpg|jpeg|gif|bmp|svg|tiff)).*?\]\]/gim;
+      /!\[\[([^[\]|\n]*\.(?:png|jpg|jpeg|gif|bmp|svg|tiff))[^[\]\n]*\]\]/gim;
+    // Not URLs, which Anki can load by itself. The name may contain (one level
+    // of) parentheses.
     this.markdownImageLinks =
-      /!\[\]\((.*\.(?:png|jpg|jpeg|gif|bmp|svg|tiff)).*?\)/gim;
+      /!\[\]\((?![a-z]+:\/\/)((?:[^()\n]|\([^()\n]*\))*\.(?:png|jpg|jpeg|gif|bmp|svg|tiff))[^()\n]*\)/gim;
 
     this.wikiAudioLinks =
-      /!\[\[(.*\.(?:mp3|webm|wav|m4a|ogg|3gp|flac)).*?\]\]/gim;
-
-    this.htmlImgTags = /<img src='([^']+)'/g;
+      /!\[\[([^[\]|\n]*\.(?:mp3|webm|wav|m4a|ogg|3gp|flac))[^[\]\n]*\]\]/gim;
 
     // A block ID below a blank line. The match covers the blank lines after it,
     // but not the indentation of the next line with content.

@@ -184,7 +184,7 @@ export class CardsService {
       for (const card of cards) {
         for (const media of card.mediaNames) {
           const image = this.app.metadataCache.getFirstLinkpathDest(
-            decodeURIComponent(media),
+            media,
             sourcePath
           );
           try {

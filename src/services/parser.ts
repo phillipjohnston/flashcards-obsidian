@@ -6,19 +6,21 @@ import { Inlinecard } from "src/entities/inlinecard";
 import { Spacedcard } from "src/entities/spacedcard";
 import {
   Overlapcard,
+  escapeCloze,
   normalizeOverlapSpec,
   overlapExtraField,
   overlapSettingsField,
   overlapTextField,
   specAskAll,
 } from "src/entities/overlapcard";
-import { escapeMarkdown, substituteSep } from "src/utils";
+import { decodeFileName, escapeMarkdown, substituteSep } from "src/utils";
 import { Card, CardContent } from "src/entities/card";
 import {
   blankOut,
   fencedCodeRanges,
   frontmatterLength,
   inRanges,
+  mapOutsideCode,
   Range,
 } from "src/services/markdown";
 
@@ -403,7 +405,7 @@ export class Parser {
       items.forEach((item, i) => {
         const prefixNum = item.ordered ? `${i + 1}. ` : "";
         lines.push(
-          `${prefixNum}{{c${i + 1}::${this.parseInline(item.text, vault)}}}`
+          `${prefixNum}{{c${i + 1}::${escapeCloze(this.parseInline(item.text, vault))}}}`
         );
       });
       const inlineSpec = match[4];
@@ -464,6 +466,8 @@ export class Parser {
   }
 
   private containsCode(texts: string[]): boolean {
+    // The note types with highlighting only exist while the setting is on
+    if (!this.settings.codeHighlightSupport) return false;
     return texts.some((text) => /<code\b[^>]*>.*?<\/code>/is.test(text));
   }
 
@@ -483,10 +487,12 @@ export class Parser {
 
   private parseLine(str: string, vaultName: string) {
     return this.htmlConverter.makeHtml(
-      this.mathToAnki(
-        this.substituteObsidianLinks(
-          this.substituteImageLinks(this.substituteAudioLinks(str)),
-          vaultName
+      mapOutsideCode(str, (text) =>
+        this.mathToAnki(
+          this.substituteObsidianLinks(
+            this.substituteImageLinks(this.substituteAudioLinks(text)),
+            vaultName
+          )
         )
       )
     );
@@ -494,13 +500,18 @@ export class Parser {
 
   /** The names of the images and audio files embedded in a text. */
   private getMediaLinks(str: string): string[] {
-    const names = (regex: RegExp) =>
-      Array.from(str.matchAll(regex), (match) => match[1]);
-    return [
-      ...names(this.regex.wikiImageLinks),
-      ...names(this.regex.markdownImageLinks).map(decodeURIComponent),
-      ...names(this.regex.wikiAudioLinks),
-    ];
+    const links: string[] = [];
+    mapOutsideCode(str, (text) => {
+      const names = (regex: RegExp) =>
+        Array.from(text.matchAll(regex), (match) => match[1]);
+      links.push(
+        ...names(this.regex.wikiImageLinks),
+        ...names(this.regex.markdownImageLinks).map(decodeFileName),
+        ...names(this.regex.wikiAudioLinks)
+      );
+      return text;
+    });
+    return links;
   }
 
   public updateCardSource(cards: Card[]) {
@@ -532,31 +543,35 @@ export class Parser {
   }
 
   private substituteImageLinks(str: string): string {
-    str = str.replace(this.regex.wikiImageLinks, "<img src='$1'>");
-    str = str.replace(this.regex.markdownImageLinks, "<img src='$1'>");
-    str = str.replace(this.regex.htmlImgTags, function (match) {
-      return substituteSep(match);
-    });
-
-    return str;
+    const image = (match: string, name: string) =>
+      `<img src='${substituteSep(name).replace(/'/g, "&#39;")}'>`;
+    return str
+      .replace(this.regex.wikiImageLinks, image)
+      .replace(this.regex.markdownImageLinks, image);
   }
 
   private substituteAudioLinks(str: string): string {
-    return str.replace(this.regex.wikiAudioLinks, "[sound:$1]");
+    return str.replace(
+      this.regex.wikiAudioLinks,
+      (match, name) => `[sound:${escapeMarkdown(substituteSep(name))}]`
+    );
   }
 
   private mathToAnki(str: string) {
-    const mathBlockRegex = /(\$\$)(.*?)(\$\$)/gis;
-    str = str.replace(mathBlockRegex, function (match, p1, p2) {
-      return "\\\\[" + escapeMarkdown(p2) + " \\\\]";
-    });
+    const mathBlockRegex = /\$\$(.*?)\$\$/gs;
+    str = str.replace(
+      mathBlockRegex,
+      (match, math) => "\\\\[" + escapeMarkdown(math) + " \\\\]"
+    );
 
-    const mathInlineRegex = /(\$)(.*?)(\$)/gi;
-    str = str.replace(mathInlineRegex, function (match, p1, p2) {
-      return "\\\\(" + escapeMarkdown(p2) + "\\\\)";
-    });
-
-    return str;
+    // Not amounts of money: in "$5 and $10" the second $ comes after a space
+    // and before a digit, where Obsidian does not end a formula either.
+    const mathInlineRegex =
+      /(?<!\\)\$(\s[^$\n]*?|[^\s$]|[^\s$][^$\n]*?[^\s$])(?<!\\)\$(?!\d)/g;
+    return str.replace(
+      mathInlineRegex,
+      (match, math) => "\\\\(" + escapeMarkdown(math) + "\\\\)"
+    );
   }
 
   private parseTags(str: string, globalTags: string[]): string[] {

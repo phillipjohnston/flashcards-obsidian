@@ -24,7 +24,7 @@ export function arraysEqual(a: string[], b: string[]) {
 
 export function escapeMarkdown(str: string): string {
   return str
-    .replace(/[\\()[\]_]/g, "\\$&")
+    .replace(/[\\()[\]_*]/g, "\\$&")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 }
@@ -35,4 +35,13 @@ export function escapeRegExp(str: string) {
 
 export function substituteSep(str: string): string {
   return str.replace(/\//g, "__");
+}
+
+/** decodeURIComponent for file names, which may contain a literal % */
+export function decodeFileName(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
 }

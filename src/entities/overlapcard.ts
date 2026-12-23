@@ -17,6 +17,21 @@ export class Overlapcard extends Card {
   }
 }
 
+/**
+ * Keeps the text of an item from ending its cloze early. Anki ends a cloze at
+ * the first }}, which is common in LaTeX, and takes what follows a :: as a hint.
+ * Outside code a :: is left alone, since it may well be meant as a hint.
+ */
+export function escapeCloze(html: string): string {
+  const code = html.replace(/<code\b[^>]*>.*?<\/code>/gis, (match) =>
+    match.replace(/::/g, ":&#58;")
+  );
+  // An item may contain a cloze of its own
+  return /\{\{c\d+::/.test(code)
+    ? code
+    : code.replace(/(?<=\})\}|\}$/g, "&#125;");
+}
+
 const defaultOverlapSpec = ["3", "0", "false", "true", "false"];
 
 /**
