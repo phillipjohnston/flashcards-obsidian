@@ -8,19 +8,14 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return window.btoa(binary);
 }
 
-export function arraysEqual(a: string[], b: string[]) {
-  if (a === b) return true;
-  if (a == null || b == null) return false;
-  if (a.length !== b.length) return false;
-
-  a.sort();
-  b.sort();
-
-  for (let i = 0; i < a.length; ++i) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+/** The tags that are not in another list. Anki ignores the case of tags. */
+export function missingTags(tags: string[], from: string[]): string[] {
+  const present = new Set(from.map((tag) => tag.toLowerCase()));
+  return tags.filter((tag) => !present.has(tag.toLowerCase()));
 }
+
+export const errorMessage = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err);
 
 export function escapeMarkdown(str: string): string {
   return str

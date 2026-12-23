@@ -1,6 +1,8 @@
 import { Card } from "src/entities/card";
 import {
   AnkiAction,
+  AnkiMedia,
+  AnkiReply,
   CardInfo,
   NoteInfo,
   PermissionReply,
@@ -14,8 +16,13 @@ import {
   codeDeckExtension,
   sourceDeckExtension,
 } from "src/constants";
+import { missingTags } from "src/utils";
 
 export class Anki {
+  /**
+   * Creates the note types that do not exist yet. The others report an error,
+   * which is expected and ignored.
+   */
   public async createModels(
     sourceSupport: boolean,
     codeHighlightSupport: boolean
@@ -25,118 +32,84 @@ export class Anki {
       models = models.concat(this.getModels(sourceSupport, true));
     }
 
-    return this.invoke("multi", { actions: models });
+    await this.multi(models);
   }
 
   public async createDeck(deckName: string): Promise<number> {
     return this.invoke("createDeck", { deck: deckName });
   }
 
-  public async storeMediaFiles(cards: Card[]) {
-    const actions: AnkiAction[] = [];
-
-    for (const card of cards) {
-      for (const media of card.getMedias()) {
-        actions.push({
-          action: "storeMediaFile",
-          params: media,
-        });
-      }
-    }
-
-    if (actions) {
-      return this.invoke("multi", { actions: actions });
-    } else {
-      return {};
-    }
+  /** Returns an error, or null, for each file. */
+  public async storeMediaFiles(files: AnkiMedia[]): Promise<(string | null)[]> {
+    const replies = await this.multi(
+      files.map((file) => ({ action: "storeMediaFile", params: file }))
+    );
+    return replies.map((reply) => reply.error);
   }
 
   public async storeCodeHighlightMedias() {
     const fileExists = await this.invoke("retrieveMediaFile", {
       filename: "_highlightInit.js",
     });
+    if (fileExists) return;
 
-    if (!fileExists) {
-      const highlightjs = {
-        action: "storeMediaFile",
-        params: {
-          filename: "_highlight.js",
-          data: highlightjsBase64,
-        },
-      };
-      const highlightjsInit = {
-        action: "storeMediaFile",
-        params: {
-          filename: "_highlightInit.js",
-          data: hihglightjsInitBase64,
-        },
-      };
-      const highlightjcss = {
-        action: "storeMediaFile",
-        params: {
-          filename: "_highlight.css",
-          data: highlightCssBase64,
-        },
-      };
-      return this.invoke("multi", {
-        actions: [highlightjs, highlightjsInit, highlightjcss],
-      });
-    }
-  }
-
-  public async addCards(cards: Card[]): Promise<number[]> {
-    const notes = cards.map((card) => card.getCard(false));
-
-    return this.invoke("addNotes", {
-      notes: notes,
-    });
+    const errors = await this.storeMediaFiles([
+      { filename: "_highlight.js", data: highlightjsBase64 },
+      { filename: "_highlight.css", data: highlightCssBase64 },
+      // Last, because its presence means that the others are there
+      { filename: "_highlightInit.js", data: hihglightjsInitBase64 },
+    ]);
+    const error = errors.find((e) => e);
+    if (error) throw new Error(error);
   }
 
   /**
-   * Given the new cards with an optional deck name, it updates all the cards on Anki.
+   * Adds the cards one by one. `addNotes` would add none of them if one is
+   * refused, for example because it is a duplicate.
+   */
+  public async addCards(cards: Card[]): Promise<AnkiReply<number | null>[]> {
+    return this.multi<number | null>(
+      cards.map((card) => ({
+        action: "addNote",
+        params: { note: card.getCard(false) },
+      }))
+    );
+  }
+
+  /**
+   * Updates the fields and tags of cards that are in Anki, and returns an
+   * error, or null, for each card.
    *
    * Be aware of https://github.com/FooSoft/anki-connect/issues/82. If the Browse pane is opened on Anki,
    * the update does not change all the cards.
-   * @param cards the new cards.
-   * @param deckName the new deck name.
    */
-  public async updateCards(cards: Card[]): Promise<unknown> {
-    let updateActions: AnkiAction[] = [];
+  public async updateCards(cards: Card[]): Promise<(string | null)[]> {
+    const actions: AnkiAction[] = [];
+    const owners: number[] = [];
 
-    // Unfortunately https://github.com/FooSoft/anki-connect/issues/183
-    // This means that the delta from the current tags on Anki and the generated one should be added/removed
-    // That's what the current approach does, but in the future if the API it is made more consistent
-    //  then mergeTags(...) is not needed anymore
-    const ids: number[] = [];
-
-    for (const card of cards) {
-      updateActions.push({
-        action: "updateNoteFields",
-        params: {
-          note: card.getCard(true),
-        },
-      });
-
-      updateActions = updateActions.concat(
-        this.mergeTags(card.oldTags, card.tags, card.id)
-      );
-      ids.push(card.id);
-    }
-
-    // Update deck
-    updateActions.push({
-      action: "changeDeck",
-      params: {
-        cards: ids,
-        deck: cards[0].deckName,
-      },
+    cards.forEach((card, index) => {
+      // Unfortunately https://github.com/FooSoft/anki-connect/issues/183
+      // This means that the delta from the current tags on Anki and the generated one should be added/removed
+      // That's what the current approach does, but in the future if the API it is made more consistent
+      //  then mergeTags(...) is not needed anymore
+      const cardActions = [
+        { action: "updateNoteFields", params: { note: card.getCard(true) } },
+        ...this.mergeTags(card.oldTags, card.tags, card.id),
+      ];
+      actions.push(...cardActions);
+      owners.push(...cardActions.map(() => index));
     });
 
-    return this.invoke("multi", { actions: updateActions });
+    const errors: (string | null)[] = cards.map(() => null);
+    (await this.multi(actions)).forEach(({ error }, i) => {
+      errors[owners[i]] ??= error;
+    });
+    return errors;
   }
 
-  public async changeDeck(ids: number[], deckName: string) {
-    return await this.invoke("changeDeck", { cards: ids, deck: deckName });
+  /** Moves cards to a deck. These are the IDs of cards, not of their notes. */
+  public async changeDeck(cardIds: number[], deckName: string) {
+    return this.invoke("changeDeck", { cards: cardIds, deck: deckName });
   }
 
   public async cardsInfo(ids: number[]): Promise<CardInfo[]> {
@@ -158,58 +131,44 @@ export class Anki {
   private mergeTags(
     oldTags: string[],
     newTags: string[],
-    cardId: number
+    noteId: number
   ): AnkiAction[] {
-    const actions: AnkiAction[] = [];
+    const action = (name: string) => (tag: string) => ({
+      action: name,
+      params: { notes: [noteId], tags: tag },
+    });
+    return [
+      ...missingTags(newTags, oldTags).map(action("addTags")),
+      ...missingTags(oldTags, newTags).map(action("removeTags")),
+    ];
+  }
 
-    // Find tags to Add
-    for (const tag of newTags) {
-      const index = oldTags.indexOf(tag);
-      if (index > -1) {
-        oldTags.splice(index, 1);
-      } else {
-        actions.push({
-          action: "addTags",
-          params: {
-            notes: [cardId],
-            tags: tag,
-          },
-        });
-      }
-    }
-
-    // All Tags to delete
-    for (const tag of oldTags) {
-      actions.push({
-        action: "removeTags",
-        params: {
-          notes: [cardId],
-          tags: tag,
-        },
-      });
-    }
-
-    return actions;
+  /**
+   * Runs several actions in one request. An action that fails does not stop the
+   * others or reject the promise, so callers have to look at each reply.
+   */
+  private async multi<T>(actions: AnkiAction[]): Promise<AnkiReply<T>[]> {
+    if (!actions.length) return [];
+    return this.invoke("multi", {
+      // The version makes every reply an object with a result and an error
+      actions: actions.map((action) => ({ ...action, version: 6 })),
+    });
   }
 
   private invoke<T>(action: string, params = {}): Promise<T> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.addEventListener("error", () => reject("failed to issue request"));
+      xhr.addEventListener("error", () =>
+        reject(new Error("failed to issue request"))
+      );
       xhr.addEventListener("load", () => {
         try {
-          const response = JSON.parse(xhr.responseText);
-          if (Object.getOwnPropertyNames(response).length != 2) {
-            throw "response has an unexpected number of fields";
-          }
-          if (!Object.prototype.hasOwnProperty.call(response, "error")) {
-            throw "response is missing required error field";
-          }
-          if (!Object.prototype.hasOwnProperty.call(response, "result")) {
-            throw "response is missing required result field";
+          const response: AnkiReply<T> = JSON.parse(xhr.responseText);
+          if (!("error" in response && "result" in response)) {
+            throw new Error("unexpected response from AnkiConnect");
           }
           if (response.error) {
-            throw response.error;
+            throw new Error(response.error);
           }
           resolve(response.result);
         } catch (e) {

@@ -5,6 +5,7 @@ export const {
   CardsService,
   Parser,
   Regex,
+  applyEdits,
   fencedCodeRanges,
   frontmatterLength,
   obsidian,

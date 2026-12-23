@@ -32,7 +32,6 @@ export interface CardInfo {
 
 export interface AnkiAction {
   action: string;
-  version?: number;
   params?: object;
 }
 

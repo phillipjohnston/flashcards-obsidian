@@ -1,6 +1,6 @@
 import { codeDeckExtension, sourceDeckExtension } from "src/constants";
-import { AnkiMedia, AnkiNote, NoteInfo } from "src/services/anki-types";
-import { arraysEqual, substituteSep } from "src/utils";
+import { AnkiNote, NoteInfo } from "src/services/anki-types";
+import { missingTags } from "src/utils";
 
 /** What the parser finds out about a card. */
 export interface CardContent {
@@ -31,7 +31,6 @@ export abstract class Card implements CardContent {
   mediaNames: string[];
   containsCode: boolean;
 
-  mediaBase64Encoded: string[] = [];
   oldTags: string[] = [];
   modelName: string;
 
@@ -56,32 +55,20 @@ export abstract class Card implements CardContent {
     return note;
   }
 
-  getMedias(): AnkiMedia[] {
-    return this.mediaBase64Encoded.map((data, index) => ({
-      filename: substituteSep(this.mediaNames[index]),
-      data,
-    }));
-  }
-
+  /** Whether the note in Anki needs no update. */
   match(note: NoteInfo): boolean {
-    // TODO not supported currently
-    // if (this.modelName !== note.modelName) {
-    //     return false
-    // }
-
-    const fields = Object.entries(note.fields);
-    // This is the case of a switch from a model to another one. It cannot be handeled
-    if (fields.length !== Object.entries(this.fields).length) {
+    const fields = Object.entries(this.fields);
+    // The note has another note type, for example because source support was
+    // turned on later. It cannot be updated.
+    if (fields.some(([name]) => !(name in note.fields))) {
       return true;
     }
 
-    for (const [name, { value }] of fields) {
-      if (value !== this.fields[name]) {
-        return false;
-      }
-    }
-
-    return arraysEqual(note.tags, this.tags);
+    return (
+      fields.every(([name, value]) => note.fields[name].value === value) &&
+      !missingTags(this.tags, note.tags).length &&
+      !missingTags(note.tags, this.tags).length
+    );
   }
 }
 
