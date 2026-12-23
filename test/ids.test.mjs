@@ -142,3 +142,24 @@ test("removing an orphaned ID keeps links to it and the next indentation", () =>
     file: `See [[#^${A}]]\n\n\t- nested\n`,
   });
 });
+
+test("a separator in a tagged question or title does not make a second card", () => {
+  for (const settings of [{}, inline]) {
+    const kinds = (file) =>
+      parse(file, settings).map((c) => [c.constructor.name, c.id]);
+    assert.deepEqual(kinds("What is std::move? #card\nA cast\n"), [
+      ["Flashcard", -1],
+    ]);
+    assert.deepEqual(kinds(`On a::b #card/spaced\n^${A}\n`), [
+      ["Spacedcard", A],
+    ]);
+    assert.deepEqual(kinds(`On a::b #card/overlap ^${A}\n- x\n`), [
+      ["Overlapcard", A],
+    ]);
+    // An inline card above the question is still a card
+    assert.deepEqual(kinds("Q :: A\nTitle #card\nA\n"), [
+      ["Inlinecard", -1],
+      ["Flashcard", -1],
+    ]);
+  }
+});

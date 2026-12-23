@@ -45,8 +45,12 @@ interface ParsedNote {
    */
   file: string;
   fences: Range[];
-  /** The answers of tagged cards and the items of overlapping cloze cards. */
+  /** The answers of basic cards and the items of overlapping cloze cards. */
   bodies: Range[];
+  /** The tagged lines of basic cards. */
+  questions: Range[];
+  /** The tagged lines of spaced and overlapping cloze cards. */
+  titles: Range[];
   headings: RegExpMatchArray[];
   deck: string;
   vault: string;
@@ -95,6 +99,8 @@ export class Parser {
       file,
       fences,
       bodies: [],
+      questions: [],
+      titles: [],
       deck,
       vault,
       // https://regex101.com/r/agSp9X/4
@@ -109,7 +115,10 @@ export class Parser {
 
     // In this order, because each kind leaves out what is part of an earlier one
     const overlapCards = this.generateOverlapCards(note, overlapSpec);
-    const withoutOverlaps = { ...note, file: blankOut(file, note.bodies) };
+    const withoutOverlaps = {
+      ...note,
+      file: blankOut(file, [...note.titles, ...note.bodies]),
+    };
     const cards: Card[] = [
       ...overlapCards,
       ...this.generateCardsWithTag(withoutOverlaps),
@@ -191,22 +200,43 @@ export class Parser {
 
   /**
    * Whether a match is only text inside another card. It would otherwise become
-   * a card of its own that shares the ID below the enclosing card.
+   * a card of its own that shares an ID with the enclosing card.
    *
    * Earlier versions did sync such text as a separate card. That shows as an ID
    * on the match's own line, or as two IDs in a row. Those are still returned,
    * so that the sync sees two cards with one ID and leaves the ID alone.
    */
   private isPartOfAnotherCard(
-    { file, bodies }: ParsedNote,
+    { file, bodies, questions, titles }: ParsedNote,
     match: RegExpMatchArray,
     offset: number
   ): boolean {
+    const hasId = /\^\d{13}$/.test(match[0]);
     const after = file.slice(match.index + match[0].length);
-    const hasOwnId =
-      /\S[ \t]+\^\d{13}$/.test(match[0]) ||
-      (/\^\d{13}$/.test(match[0]) && /^[ \t]*\n\^\d{13}/.test(after));
-    return inRanges(bodies, offset) && !hasOwnId;
+    if (hasId && /^[ \t]*\n\^\d{13}/.test(after)) return false;
+
+    return (
+      // An ID at the end of a title belongs to the title
+      inRanges(titles, offset) ||
+      (inRanges(bodies, offset) && !/\S[ \t]+\^\d{13}$/.test(match[0])) ||
+      // "Q :: A #card" may be meant as an inline card, "What is a::b? #card" not
+      (inRanges(questions, offset) && !hasId && !this.hasSpacedSeparator(match))
+    );
+  }
+
+  /** The line with the tag of a basic or spaced card, without what follows. */
+  private taggedLine(match: RegExpMatchArray): Range {
+    const [, marks, question, tag, moreTags] = match;
+    const beforeTag = marks + question;
+    return {
+      start: match.index + beforeTag.lastIndexOf("\n") + 1,
+      end: match.index + (beforeTag + tag + moreTags).length,
+    };
+  }
+
+  private hasSpacedSeparator({ 0: text, 3: separator }: RegExpMatchArray) {
+    const start = text.indexOf(separator);
+    return /\s/.test(text[start - 1] + text[start + separator.length]);
   }
 
   /** The question, below its ancestor headings in context-aware mode. */
@@ -274,16 +304,16 @@ export class Parser {
         const tagOffset = match.index + match[1].length + match[2].length;
         return !this.isPartOfAnotherCard(note, match, tagOffset);
       })
-      .map(
-        (match) =>
-          new Spacedcard(
-            this.cardContent(note, match, ["Prompt"], "", {
-              reversed: false,
-              tags: match[4],
-              id: match[5],
-            })
-          )
-      );
+      .map((match) => {
+        note.titles.push(this.taggedLine(match));
+        return new Spacedcard(
+          this.cardContent(note, match, ["Prompt"], "", {
+            reversed: false,
+            tags: match[4],
+            id: match[5],
+          })
+        );
+      });
   }
 
   private generateInlineCards(note: ParsedNote): Inlinecard[] {
@@ -309,9 +339,12 @@ export class Parser {
   private generateCardsWithTag(note: ParsedNote): Flashcard[] {
     return this.findMatches(note.file, this.regex.flashscardsWithTag).map(
       (match) => {
-        const end = match.index + match[0].length;
-        const header = [match[1], match[2], match[3], match[4]].join("");
-        note.bodies.push({ start: match.index + header.length, end });
+        const question = this.taggedLine(match);
+        note.questions.push(question);
+        note.bodies.push({
+          start: question.end,
+          end: match.index + match[0].length,
+        });
 
         return new Flashcard(
           this.cardContent(note, match, ["Front", "Back"], match[5], {
@@ -339,7 +372,7 @@ export class Parser {
     note: ParsedNote,
     noteSpec: string | undefined
   ): Overlapcard[] {
-    const { file, vault, bodies } = note;
+    const { file, vault, bodies, titles } = note;
     const cards: Overlapcard[] = [];
     const matches = this.findMatches(file, this.regex.cardsOverlapStyle);
     const baseSpec = normalizeOverlapSpec(
@@ -367,7 +400,8 @@ export class Parser {
       const indentOf = (s: string) =>
         s.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
       const itemLines = match[7].replace(/\n$/, "").split("\n");
-      let end = match.index + match[0].indexOf("\n") + 1;
+      const itemsStart = match.index + match[0].indexOf("\n") + 1;
+      let end = itemsStart;
       const listMode = itemLines.length > 0 && listItem.test(itemLines[0]);
       const items: { text: string; ordered: boolean }[] = [];
       for (const line of itemLines) {
@@ -388,7 +422,8 @@ export class Parser {
         end += line.length + 1;
       }
       if (items.length === 0) continue;
-      bodies.push({ start: match.index, end: Math.min(end, file.length) });
+      titles.push({ start: match.index, end: itemsStart });
+      bodies.push({ start: itemsStart, end: Math.min(end, file.length) });
 
       const originalTitle = match[2].trim();
       const title = this.withContext(
