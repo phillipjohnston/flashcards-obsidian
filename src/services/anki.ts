@@ -1,5 +1,11 @@
 import { Card } from "src/entities/card";
 import {
+  AnkiAction,
+  CardInfo,
+  NoteInfo,
+  PermissionReply,
+} from "src/services/anki-types";
+import {
   sourceField,
   codeScript,
   highlightjsBase64,
@@ -19,15 +25,15 @@ export class Anki {
       models = models.concat(this.getModels(sourceSupport, true));
     }
 
-    return this.invoke("multi", 6, { actions: models });
+    return this.invoke("multi", { actions: models });
   }
 
-  public async createDeck(deckName: string): Promise<any> {
-    return this.invoke("createDeck", 6, { deck: deckName });
+  public async createDeck(deckName: string): Promise<number> {
+    return this.invoke("createDeck", { deck: deckName });
   }
 
   public async storeMediaFiles(cards: Card[]) {
-    const actions: any[] = [];
+    const actions: AnkiAction[] = [];
 
     for (const card of cards) {
       for (const media of card.getMedias()) {
@@ -39,14 +45,14 @@ export class Anki {
     }
 
     if (actions) {
-      return this.invoke("multi", 6, { actions: actions });
+      return this.invoke("multi", { actions: actions });
     } else {
       return {};
     }
   }
 
   public async storeCodeHighlightMedias() {
-    const fileExists = await this.invoke("retrieveMediaFile", 6, {
+    const fileExists = await this.invoke("retrieveMediaFile", {
       filename: "_highlightInit.js",
     });
 
@@ -72,18 +78,16 @@ export class Anki {
           data: highlightCssBase64,
         },
       };
-      return this.invoke("multi", 6, {
+      return this.invoke("multi", {
         actions: [highlightjs, highlightjsInit, highlightjcss],
       });
     }
   }
 
   public async addCards(cards: Card[]): Promise<number[]> {
-    const notes: any = [];
+    const notes = cards.map((card) => card.getCard(false));
 
-    cards.forEach((card) => notes.push(card.getCard(false)));
-
-    return this.invoke("addNotes", 6, {
+    return this.invoke("addNotes", {
       notes: notes,
     });
   }
@@ -96,8 +100,8 @@ export class Anki {
    * @param cards the new cards.
    * @param deckName the new deck name.
    */
-  public async updateCards(cards: Card[]): Promise<any> {
-    let updateActions: any[] = [];
+  public async updateCards(cards: Card[]): Promise<unknown> {
+    let updateActions: AnkiAction[] = [];
 
     // Unfortunately https://github.com/FooSoft/anki-connect/issues/183
     // This means that the delta from the current tags on Anki and the generated one should be added/removed
@@ -128,31 +132,35 @@ export class Anki {
       },
     });
 
-    return this.invoke("multi", 6, { actions: updateActions });
+    return this.invoke("multi", { actions: updateActions });
   }
 
   public async changeDeck(ids: number[], deckName: string) {
-    return await this.invoke("changeDeck", 6, { cards: ids, deck: deckName });
+    return await this.invoke("changeDeck", { cards: ids, deck: deckName });
   }
 
-  public async cardsInfo(ids: number[]) {
-    return await this.invoke("cardsInfo", 6, { cards: ids });
+  public async cardsInfo(ids: number[]): Promise<CardInfo[]> {
+    return await this.invoke("cardsInfo", { cards: ids });
   }
 
-  public async getCards(ids: number[]) {
-    return await this.invoke("notesInfo", 6, { notes: ids });
+  public async getCards(ids: number[]): Promise<NoteInfo[]> {
+    return await this.invoke("notesInfo", { notes: ids });
   }
 
   public async deleteCards(ids: number[]) {
-    return this.invoke("deleteNotes", 6, { notes: ids });
+    return this.invoke("deleteNotes", { notes: ids });
   }
 
   public async ping(): Promise<boolean> {
-    return (await this.invoke("version", 6)) === 6;
+    return (await this.invoke("version")) === 6;
   }
 
-  private mergeTags(oldTags: string[], newTags: string[], cardId: number) {
-    const actions = [];
+  private mergeTags(
+    oldTags: string[],
+    newTags: string[],
+    cardId: number
+  ): AnkiAction[] {
+    const actions: AnkiAction[] = [];
 
     // Find tags to Add
     for (const tag of newTags) {
@@ -184,7 +192,7 @@ export class Anki {
     return actions;
   }
 
-  private invoke(action: string, version = 6, params = {}): any {
+  private invoke<T>(action: string, params = {}): Promise<T> {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.addEventListener("error", () => reject("failed to issue request"));
@@ -210,14 +218,14 @@ export class Anki {
       });
 
       xhr.open("POST", "http://127.0.0.1:8765");
-      xhr.send(JSON.stringify({ action, version, params }));
+      xhr.send(JSON.stringify({ action, version: 6, params }));
     });
   }
 
   private getModels(
     sourceSupport: boolean,
     codeHighlightSupport: boolean
-  ): object[] {
+  ): AnkiAction[] {
     let sourceFieldContent = "";
     let codeScriptContent = "";
     let sourceExtension = "";
@@ -304,7 +312,7 @@ export class Anki {
     return [obsidianBasic, obsidianBasicReversed, obsidianSpaced];
   }
 
-  public async requestPermission() {
-    return await this.invoke("requestPermission", 6);
+  public async requestPermission(): Promise<PermissionReply> {
+    return await this.invoke("requestPermission");
   }
 }

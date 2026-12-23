@@ -40,10 +40,10 @@ export class Parser {
     note: string,
     globalTags: string[] = [],
     overlapSpec: string = undefined
-  ): Flashcard[] {
+  ): Card[] {
     const contextAware = this.settings.contextAwareMode;
-    let cards: Flashcard[] = [];
-    let headings: any = [];
+    let cards: Card[] = [];
+    let headings: RegExpMatchArray[] = [];
 
     if (contextAware) {
       // https://regex101.com/r/agSp9X/4
@@ -94,7 +94,7 @@ export class Parser {
    * @param headingLevel The level of the first ancestor heading, i.e. the number of #.
    */
   private getContext(
-    headings: any,
+    headings: RegExpMatchArray[],
     index: number,
     headingLevel: number
   ): string[] {
@@ -137,7 +137,7 @@ export class Parser {
 
   private generateSpacedCards(
     file: string,
-    headings: any,
+    headings: RegExpMatchArray[],
     deck: string,
     vault: string,
     note: string,
@@ -173,24 +173,24 @@ export class Parser {
       const tags: string[] = this.parseTags(match[4], globalTags);
       const id: number = match[5] ? Number(match[5]) : -1;
       const inserted: boolean = match[5] ? true : false;
-      const fields: any = { Prompt: prompt };
+      const fields: Record<string, string> = { Prompt: prompt };
       if (this.settings.sourceSupport) {
         fields["Source"] = note;
       }
       const containsCode = this.containsCode([prompt]);
 
-      const card = new Spacedcard(
+      const card = new Spacedcard({
         id,
-        deck,
-        originalPrompt,
+        deckName: deck,
+        initialContent: originalPrompt,
         fields,
         reversed,
-        endingLine,
+        endOffset: endingLine,
         tags,
         inserted,
-        medias,
-        containsCode
-      );
+        mediaNames: medias,
+        containsCode,
+      });
       cards.push(card);
     }
 
@@ -199,7 +199,7 @@ export class Parser {
 
   private generateInlineCards(
     file: string,
-    headings: any,
+    headings: RegExpMatchArray[],
     deck: string,
     vault: string,
     note: string,
@@ -246,24 +246,24 @@ export class Parser {
       const tags: string[] = this.parseTags(match[5], globalTags);
       const id: number = match[6] ? Number(match[6]) : -1;
       const inserted: boolean = match[6] ? true : false;
-      const fields: any = { Front: question, Back: answer };
+      const fields: Record<string, string> = { Front: question, Back: answer };
       if (this.settings.sourceSupport) {
         fields["Source"] = note;
       }
       const containsCode = this.containsCode([question, answer]);
 
-      const card = new Inlinecard(
+      const card = new Inlinecard({
         id,
-        deck,
-        originalQuestion,
+        deckName: deck,
+        initialContent: originalQuestion,
         fields,
         reversed,
-        endingLine,
+        endOffset: endingLine,
         tags,
         inserted,
-        medias,
-        containsCode
-      );
+        mediaNames: medias,
+        containsCode,
+      });
       cards.push(card);
     }
 
@@ -272,7 +272,7 @@ export class Parser {
 
   private generateCardsWithTag(
     file: string,
-    headings: any,
+    headings: RegExpMatchArray[],
     deck: string,
     vault: string,
     note: string,
@@ -311,24 +311,24 @@ export class Parser {
       const tags: string[] = this.parseTags(match[4], globalTags);
       const id: number = match[6] ? Number(match[6]) : -1;
       const inserted: boolean = match[6] ? true : false;
-      const fields: any = { Front: question, Back: answer };
+      const fields: Record<string, string> = { Front: question, Back: answer };
       if (this.settings.sourceSupport) {
         fields["Source"] = note;
       }
       const containsCode = this.containsCode([question, answer]);
 
-      const card = new Flashcard(
+      const card = new Flashcard({
         id,
-        deck,
-        originalQuestion,
+        deckName: deck,
+        initialContent: originalQuestion,
         fields,
         reversed,
-        endingLine,
+        endOffset: endingLine,
         tags,
         inserted,
-        medias,
-        containsCode
-      );
+        mediaNames: medias,
+        containsCode,
+      });
       cards.push(card);
     }
 
@@ -348,7 +348,7 @@ export class Parser {
    */
   private generateOverlapCards(
     file: string,
-    headings: any,
+    headings: RegExpMatchArray[],
     deck: string,
     vault: string,
     note: string,
@@ -426,7 +426,7 @@ export class Parser {
         lines.push("{{c99::ask-all}}");
       }
 
-      const fields: any = {
+      const fields: Record<string, string> = {
         [overlapTextField]: lines.join("<br>"),
         [overlapExtraField]: this.settings.sourceSupport ? note : "",
         [overlapSettingsField]: normalizeOverlapSpec(inlineSpec, baseSpec),
@@ -440,14 +440,18 @@ export class Parser {
 
       cards.push(
         new Overlapcard(
-          id,
-          deck,
-          originalTitle,
-          fields,
-          endOffset,
-          tags,
-          inserted,
-          medias,
+          {
+            id,
+            deckName: deck,
+            initialContent: originalTitle,
+            fields,
+            reversed: false,
+            endOffset,
+            tags,
+            inserted,
+            mediaNames: medias,
+            containsCode: false,
+          },
           this.settings.overlapModelName
         )
       );

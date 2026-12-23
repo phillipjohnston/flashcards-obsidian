@@ -6,20 +6,13 @@ export class Regex {
   markdownImageLinks: RegExp;
   wikiAudioLinks: RegExp;
   htmlImgTags: RegExp;
-  obsidianCodeBlock: RegExp;
   codeBlock: RegExp;
-  cardsDeckLine: RegExp;
   cardsToDelete: RegExp;
-  globalTagsSplitter: RegExp;
   tagHierarchy: RegExp;
   flashscardsWithTag: RegExp;
   cardsInlineStyle: RegExp;
   cardsSpacedStyle: RegExp;
   cardsOverlapStyle: RegExp;
-  cardsClozeWholeLine: RegExp;
-  singleClozeCurly: RegExp;
-  singleClozeHighlight: RegExp;
-  clozeHighlight: RegExp;
 
   constructor(settings: ISettings) {
     this.update(settings);
@@ -40,17 +33,10 @@ export class Regex {
 
     this.htmlImgTags = /<img src='([^']+)'/g;
 
-    // https://regex101.com/r/eqnJeW/1
-    this.obsidianCodeBlock = /(?:```(?:.*?\n?)+?```)(?:\n|$)/gim;
-
     this.codeBlock = /<code\b[^>]*>(.*?)<\/code>/gims;
 
-    this.cardsDeckLine = /cards-deck: [^\n]+/giu;
     this.cardsToDelete = /^\s*(?:\n)(?:\^(\d{13}))(?:\n\s*?)?/gm;
 
-    // https://regex101.com/r/WxuFI2/1
-    this.globalTagsSplitter =
-      /\[\[(.*?)\]\]|#([\p{L}\d:\-_/]+)|([\p{L}\d:\-_/]+)/gimu;
     this.tagHierarchy = /\//gm;
 
     // Cards
@@ -117,15 +103,5 @@ export class Regex {
       settings.flashcardsTag +
       "[/-]overlap)[ \\t]*\\S[^\\n]*(?:\\n|$))+)";
     this.cardsOverlapStyle = new RegExp(str, flags);
-
-    // https://regex101.com/r/cgtnLf/1
-    // str = "(?:.*?(==(.*?)==).*)(?:\n?^(d{13}))?";
-    // this.clozeHighlight = /((==)(.*?)(==))/gm;
-
-    // str = "( {0,3}[#]{0,6})?(?:(?:[\t ]*)(?:\\d.|[-+*]|#{1,6}))?(.*?(==.+?==|{.+?}).*?)((?: *#[\\w-]+)+|$)(?:\n\\^(?:\\d{13}))?"
-    // this.cardsClozeWholeLine = new RegExp(str, flags);
-
-    // this.singleClozeCurly = /((?:{)(?:(\d):?)?(.+?)(?:}))/g;
-    // this.singleClozeHighlight = /((?:==)(.+?)(?:==))/g;
   }
 }

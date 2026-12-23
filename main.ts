@@ -2,11 +2,10 @@ import { addIcon, Notice, Plugin, TFile } from "obsidian";
 import { ISettings } from "src/settings";
 import { SettingsTab } from "src/gui/settings-tab";
 import { CardsService } from "src/services/cards";
-import { Anki } from "src/services/anki";
 import { noticeTimeout, flashcardsIcon } from "src/constants";
 
 export default class ObsidianFlashcard extends Plugin {
-  private settings: ISettings;
+  settings: ISettings;
   private cardsService: CardsService;
 
   async onload() {

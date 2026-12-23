@@ -1,5 +1,4 @@
 import { Card } from "src/entities/card";
-import { substituteSep } from "src/utils";
 
 export const overlapTextField = "Text";
 export const overlapExtraField = "Back Extra";
@@ -12,66 +11,9 @@ export const overlapSettingsField =
  * plugin; it must already exist in Anki with the fields above.
  */
 export class Overlapcard extends Card {
-  constructor(
-    id = -1,
-    deckName: string,
-    initialContent: string,
-    fields: Record<string, string>,
-    endOffset: number,
-    tags: string[] = [],
-    inserted = false,
-    mediaNames: string[],
-    modelName: string
-  ) {
-    super(
-      id,
-      deckName,
-      initialContent,
-      fields,
-      false,
-      endOffset,
-      tags,
-      inserted,
-      mediaNames,
-      false
-    );
-    this.modelName = modelName;
-  }
-
-  public getCard(update = false): object {
-    const card: any = {
-      deckName: this.deckName,
-      modelName: this.modelName,
-      fields: this.fields,
-      tags: this.tags,
-    };
-
-    if (update) {
-      card["id"] = this.id;
-    }
-
-    return card;
-  }
-
-  public getMedias(): object[] {
-    const medias: object[] = [];
-    this.mediaBase64Encoded.forEach((data, index) => {
-      medias.push({
-        filename: substituteSep(this.mediaNames[index]),
-        data: data,
-      });
-    });
-
-    return medias;
-  }
-
-  public toString = (): string => {
-    return `Overlapping cloze: ${this.initialContent}`;
-  };
-
   public getIdFormat(): string {
     // The ID goes at the end of the title line, so the list stays intact
-    return " ^" + this.id.toString();
+    return ` ^${this.id}`;
   }
 }
 

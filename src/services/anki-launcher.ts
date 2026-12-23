@@ -1,6 +1,24 @@
 import { Notice, Platform } from "obsidian";
 import { Anki } from "src/services/anki";
 
+/** The part of Node's child_process that Electron's window.require gives us. */
+interface ChildProcessModule {
+  spawn(
+    command: string,
+    args: string[],
+    options: { detached: boolean; stdio: "ignore" }
+  ): {
+    on(event: "error", listener: (err: Error) => void): void;
+    unref(): void;
+  };
+}
+
+declare global {
+  interface Window {
+    require(module: "child_process"): ChildProcessModule;
+  }
+}
+
 const pollIntervalMs = 1000;
 const launchTimeoutMs = 60 * 1000;
 
@@ -24,13 +42,12 @@ function startAnki(): boolean {
   if (!command || !Platform.isDesktopApp) return false;
   try {
     // Loaded at runtime so the bundle stays free of Node imports.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { spawn } = (window as any).require("child_process");
+    const { spawn } = window.require("child_process");
     const child = spawn(command.cmd, command.args, {
       detached: true,
       stdio: "ignore",
     });
-    child.on("error", (err: unknown) => console.error(err));
+    child.on("error", (err) => console.error(err));
     child.unref();
     return true;
   } catch (err) {

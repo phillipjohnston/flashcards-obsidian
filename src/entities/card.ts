@@ -1,7 +1,25 @@
-import { codeDeckExtension } from "src/constants";
-import { arraysEqual } from "src/utils";
+import { codeDeckExtension, sourceDeckExtension } from "src/constants";
+import { AnkiMedia, AnkiNote, NoteInfo } from "src/services/anki-types";
+import { arraysEqual, substituteSep } from "src/utils";
 
-export abstract class Card {
+/** What the parser finds out about a card. */
+export interface CardContent {
+  /** The Anki note ID, or -1 for a card that has none yet. */
+  id: number;
+  deckName: string;
+  initialContent: string;
+  fields: Record<string, string>;
+  reversed: boolean;
+  /** Where in the file the ID of a new card is inserted. */
+  endOffset: number;
+  tags: string[];
+  /** Whether the card already has an ID in the file. */
+  inserted: boolean;
+  mediaNames: string[];
+  containsCode: boolean;
+}
+
+export abstract class Card implements CardContent {
   id: number;
   deckName: string;
   initialContent: string;
@@ -11,68 +29,67 @@ export abstract class Card {
   tags: string[];
   inserted: boolean;
   mediaNames: string[];
-  mediaBase64Encoded: string[];
-  oldTags: string[];
   containsCode: boolean;
+
+  mediaBase64Encoded: string[] = [];
+  oldTags: string[] = [];
   modelName: string;
 
-  constructor(
-    id: number,
-    deckName: string,
-    initialContent: string,
-    fields: Record<string, string>,
-    reversed: boolean,
-    endOffset: number,
-    tags: string[],
-    inserted: boolean,
-    mediaNames: string[],
-    containsCode = false
-  ) {
-    this.id = id;
-    this.deckName = deckName;
-    this.initialContent = initialContent;
-    this.fields = fields;
-    this.reversed = reversed;
-    this.endOffset = endOffset;
-    this.tags = tags;
-    this.inserted = inserted;
-    this.mediaNames = mediaNames;
-    this.mediaBase64Encoded = [];
-    this.oldTags = [];
-    this.containsCode = containsCode;
-    this.modelName = "";
+  constructor(content: CardContent, modelName: string) {
+    Object.assign(this, content);
+    this.modelName = modelName;
   }
 
-  abstract toString(): string;
-  abstract getCard(update: boolean): object;
-  abstract getMedias(): object[];
+  /** The text that stores the ID in the file, including any line break. */
   abstract getIdFormat(): string;
 
-  match(card: any): boolean {
+  getCard(update: boolean): AnkiNote {
+    const note: AnkiNote = {
+      deckName: this.deckName,
+      modelName: this.modelName,
+      fields: this.fields,
+      tags: this.tags,
+    };
+    if (update) {
+      note.id = this.id;
+    }
+    return note;
+  }
+
+  getMedias(): AnkiMedia[] {
+    return this.mediaBase64Encoded.map((data, index) => ({
+      filename: substituteSep(this.mediaNames[index]),
+      data,
+    }));
+  }
+
+  match(note: NoteInfo): boolean {
     // TODO not supported currently
-    // if (this.modelName !== card.modelName) {
+    // if (this.modelName !== note.modelName) {
     //     return false
     // }
 
-    const fields = Object.entries(
-      card.fields as Record<string, { value: string }>
-    );
+    const fields = Object.entries(note.fields);
     // This is the case of a switch from a model to another one. It cannot be handeled
     if (fields.length !== Object.entries(this.fields).length) {
       return true;
     }
 
-    for (const field of fields) {
-      const fieldName = field[0];
-      if (field[1].value !== this.fields[fieldName]) {
+    for (const [name, { value }] of fields) {
+      if (value !== this.fields[name]) {
         return false;
       }
     }
 
-    return arraysEqual(card.tags, this.tags);
+    return arraysEqual(note.tags, this.tags);
   }
+}
 
-  getCodeDeckNameExtension() {
-    return this.containsCode ? codeDeckExtension : "";
-  }
+/** The name of a note type created by this plugin, e.g. Obsidian-basic-source. */
+export function modelNameFor(base: string, content: CardContent): string {
+  return (
+    base +
+    (content.fields["Source"] ? sourceDeckExtension : "") +
+    (content.containsCode ? codeDeckExtension : "")
+  );
 }

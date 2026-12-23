@@ -12,6 +12,7 @@ import { Card } from "src/entities/card";
 import { arrayBufferToBase64 } from "src/utils";
 import { Regex } from "src/regex";
 import { noticeTimeout } from "src/constants";
+import { NoteInfo } from "src/services/anki-types";
 import { Inlinecard } from "src/entities/inlinecard";
 import { ensureAnkiRunning } from "src/services/anki-launcher";
 import {
@@ -318,7 +319,7 @@ export class CardsService {
   }
 
   private async describeDeletions(ids: number[]): Promise<PendingDeletion[]> {
-    let infos: any[] = [];
+    let infos: NoteInfo[] = [];
     try {
       infos = await this.anki.getCards(ids);
     } catch (err) {
@@ -326,14 +327,15 @@ export class CardsService {
     }
     return ids.map((id, i) => {
       const fields = infos[i]?.fields ?? {};
-      const first = Object.values(fields).find(
-        (f: any) => f.order === 0
-      ) as any;
+      const first = Object.values(fields).find((f) => f.order === 0);
       const front = (first?.value ?? "")
         .replace(/<[^>]*>/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-      return { id, front: front.length > 120 ? front.slice(0, 117) + "…" : front };
+      return {
+        id,
+        front: front.length > 120 ? front.slice(0, 117) + "…" : front,
+      };
     });
   }
 
@@ -396,7 +398,7 @@ export class CardsService {
     return IDs;
   }
 
-  public filterByUpdate(ankiCards: any, generatedCards: Card[]) {
+  public filterByUpdate(ankiCards: NoteInfo[], generatedCards: Card[]) {
     let cardsToCreate: Card[] = [];
     const cardsToUpdate: Card[] = [];
     const cardsNotInAnki: Card[] = [];
@@ -408,7 +410,7 @@ export class CardsService {
         let ankiCard = undefined;
         if (flashcard.inserted) {
           ankiCard = ankiCards.filter(
-            (card: any) => Number(card.noteId) === flashcard.id
+            (card) => Number(card.noteId) === flashcard.id
           )[0];
           if (!ankiCard) {
             cardsNotInAnki.push(flashcard);
@@ -438,7 +440,7 @@ export class CardsService {
     return false;
   }
 
-  public getCardsIds(ankiCards: any, generatedCards: Card[]): number[] {
+  public getCardsIds(ankiCards: NoteInfo[], generatedCards: Card[]): number[] {
     let ids: number[] = [];
 
     if (ankiCards) {
@@ -446,7 +448,7 @@ export class CardsService {
         let ankiCard = undefined;
         if (flashcard.inserted) {
           ankiCard = ankiCards.filter(
-            (card: any) => Number(card.noteId) === flashcard.id
+            (card) => Number(card.noteId) === flashcard.id
           )[0];
           if (ankiCard) {
             ids = ids.concat(ankiCard.cards);

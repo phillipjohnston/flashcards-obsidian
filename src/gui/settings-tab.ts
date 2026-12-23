@@ -1,11 +1,18 @@
-import { Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import type ObsidianFlashcard from "main";
 import { Anki } from "src/services/anki";
 import { escapeRegExp } from "src/utils";
 
 export class SettingsTab extends PluginSettingTab {
+  constructor(
+    app: App,
+    private readonly plugin: ObsidianFlashcard
+  ) {
+    super(app, plugin);
+  }
+
   display(): void {
-    const { containerEl } = this;
-    const plugin = (this as any).plugin;
+    const { containerEl, plugin } = this;
 
     containerEl.empty();
     containerEl.createEl("h1", { text: "Flashcards" });
