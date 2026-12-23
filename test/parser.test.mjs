@@ -125,3 +125,9 @@ test("audio in the question is uploaded too", () => {
   const [card] = parse("Say ![[q.mp3]] #card\n![[a.mp3]]\n");
   assert.deepEqual(card.mediaNames, ["q.mp3", "a.mp3"]);
 });
+
+test("separators with regex characters are saved escaped", () => {
+  const s = { inlineSeparator: "\\|", inlineSeparatorReverse: "\\|\\|" };
+  assert.equal(parse("Q | A\n", s)[0].reversed, false);
+  assert.equal(parse("Q || A\n", s)[0].reversed, true);
+});

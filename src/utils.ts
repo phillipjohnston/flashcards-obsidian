@@ -28,6 +28,10 @@ export function escapeRegExp(str: string) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); // $& means the whole matched string
 }
 
+export function unescapeRegExp(str: string) {
+  return str.replace(/\\([.*+?^${}()|[\]\\])/g, "$1");
+}
+
 export function substituteSep(str: string): string {
   return str.replace(/\//g, "__");
 }

@@ -13,7 +13,12 @@ import {
   overlapTextField,
   specAskAll,
 } from "src/entities/overlapcard";
-import { decodeFileName, escapeMarkdown, substituteSep } from "src/utils";
+import {
+  decodeFileName,
+  escapeMarkdown,
+  substituteSep,
+  unescapeRegExp,
+} from "src/utils";
 import { Card, CardContent } from "src/entities/card";
 import {
   blankOut,
@@ -328,7 +333,9 @@ export class Parser {
         (match) =>
           new Inlinecard(
             this.cardContent(note, match, ["Front", "Back"], match[4], {
-              reversed: match[3] === this.settings.inlineSeparatorReverse,
+              reversed:
+                match[3] ===
+                unescapeRegExp(this.settings.inlineSeparatorReverse),
               tags: match[5],
               id: match[6],
             })

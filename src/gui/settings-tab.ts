@@ -1,7 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type ObsidianFlashcard from "main";
 import { Anki } from "src/services/anki";
-import { escapeRegExp } from "src/utils";
+import { escapeRegExp, unescapeRegExp } from "src/utils";
 
 export class SettingsTab extends PluginSettingTab {
   constructor(
@@ -169,67 +169,15 @@ export class SettingsTab extends PluginSettingTab {
           });
       });
 
-    new Setting(containerEl)
+    this.addSeparatorSetting("inlineSeparator", "inlineSeparatorReverse", "::")
       .setName("Inline card separator")
-      .setDesc("The separator to identifty the inline cards in the notes.")
-      .addText((text) => {
-        text
-          .setValue(plugin.settings.inlineSeparator)
-          .setPlaceholder("::")
-          .onChange((value) => {
-            // if the value is empty or is the same like the inlineseparatorreverse then set it to the default, otherwise save it
-            if (
-              value.trim().length === 0 ||
-              value === plugin.settings.inlineSeparatorReverse
-            ) {
-              plugin.settings.inlineSeparator = "::";
-              if (value.trim().length === 0) {
-                new Notice("The separator must be at least 1 character long");
-              } else if (value === plugin.settings.inlineSeparatorReverse) {
-                new Notice(
-                  "The separator must be different from the inline reverse separator"
-                );
-              }
-            } else {
-              plugin.settings.inlineSeparator = escapeRegExp(value.trim());
-              new Notice("The separator has been changed");
-            }
-            plugin.saveData(plugin.settings);
-          });
-      });
+      .setDesc("The separator to identify the inline cards in the notes.");
 
-    new Setting(containerEl)
+    this.addSeparatorSetting("inlineSeparatorReverse", "inlineSeparator", ":::")
       .setName("Inline reverse card separator")
       .setDesc(
-        "The separator to identifty the inline revese cards in the notes."
-      )
-      .addText((text) => {
-        text
-          .setValue(plugin.settings.inlineSeparatorReverse)
-          .setPlaceholder(":::")
-          .onChange((value) => {
-            // if the value is empty or is the same like the inlineseparatorreverse then set it to the default, otherwise save it
-            if (
-              value.trim().length === 0 ||
-              value === plugin.settings.inlineSeparator
-            ) {
-              plugin.settings.inlineSeparatorReverse = ":::";
-              if (value.trim().length === 0) {
-                new Notice("The separator must be at least 1 character long");
-              } else if (value === plugin.settings.inlineSeparator) {
-                new Notice(
-                  "The separator must be different from the inline separator"
-                );
-              }
-            } else {
-              plugin.settings.inlineSeparatorReverse = escapeRegExp(
-                value.trim()
-              );
-              new Notice("The separator has been changed");
-            }
-            plugin.saveData(plugin.settings);
-          });
-      });
+        "The separator to identify the inline reverse cards in the notes."
+      );
 
     new Setting(containerEl)
       .setName("Also use global tags")
@@ -304,5 +252,35 @@ export class SettingsTab extends PluginSettingTab {
             plugin.saveData(plugin.settings);
           })
       );
+  }
+
+  /** The separators are saved escaped for use in a regex, but shown as typed. */
+  private addSeparatorSetting(
+    key: "inlineSeparator" | "inlineSeparatorReverse",
+    otherKey: "inlineSeparator" | "inlineSeparatorReverse",
+    fallback: string
+  ): Setting {
+    const { settings } = this.plugin;
+    return new Setting(this.containerEl).addText((text) => {
+      text
+        .setValue(unescapeRegExp(settings[key]))
+        .setPlaceholder(fallback)
+        .onChange((value) => {
+          const separator = escapeRegExp(value.trim());
+          if (separator && separator !== settings[otherKey]) {
+            settings[key] = separator;
+            new Notice("The separator has been changed");
+          } else {
+            new Notice(
+              separator
+                ? "The two inline separators must be different"
+                : "The separator must be at least 1 character long"
+            );
+            // Back to the default, unless the other separator is using it
+            if (settings[otherKey] !== fallback) settings[key] = fallback;
+          }
+          this.plugin.saveData(settings);
+        });
+    });
   }
 }
