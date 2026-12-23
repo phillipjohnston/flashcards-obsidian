@@ -83,6 +83,7 @@ npm run dev
   - npm run lint - Check code quality
   - npm run format - Format code with Prettier
   - npm run build - Build the plugin
+  - npm test - Run the unit tests (no Anki or Obsidian needed)
 
 
 ## How to install
