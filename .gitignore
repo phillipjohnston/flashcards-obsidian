@@ -28,3 +28,6 @@ move.sh
 .history/
 
 .DS_Store
+
+# tests
+test/build

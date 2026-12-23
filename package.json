@@ -7,7 +7,8 @@
     "dev": "rollup --config rollup.config.js -w",
     "build": "rollup --config rollup.config.js",
     "format": "prettier --write \"**/*.{ts,js,json,md}\"",
-    "lint": "eslint . --ext .ts"
+    "lint": "eslint . --ext .ts",
+    "test": "rollup --config rollup.test.config.js --silent && node --test test/*.test.mjs"
   },
   "keywords": [],
   "author": "",
