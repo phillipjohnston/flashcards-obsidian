@@ -1,6 +1,6 @@
 import { codeDeckExtension, sourceDeckExtension } from "src/constants";
 import { AnkiNote, NoteInfo } from "src/services/anki-types";
-import { missingTags } from "src/utils";
+import { missingTags, obsoleteTags } from "src/utils";
 
 /** What the parser finds out about a card. */
 export interface CardContent {
@@ -67,7 +67,7 @@ export abstract class Card implements CardContent {
     return (
       fields.every(([name, value]) => note.fields[name].value === value) &&
       !missingTags(this.tags, note.tags).length &&
-      !missingTags(note.tags, this.tags).length
+      !obsoleteTags(note.tags, this.tags).length
     );
   }
 }

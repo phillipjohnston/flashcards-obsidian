@@ -195,6 +195,25 @@ test("updates change fields and tags in place", async () => {
   assert.deepEqual(note.tags, ["OBSIDIAN", "topic"]);
 });
 
+test("tags that Anki sets itself are kept", async () => {
+  anki.seed(A, {
+    ...basic("Q", "old"),
+    tags: ["obsidian", "Leech", "marked", "gone"],
+  });
+  const vault = new FakeVault(
+    { "a.md": `Q :: new\n^${A}\n` },
+    { "a.md": deck }
+  );
+  assert.deepEqual(await sync(vault), ["Updated successfully 1/1 cards."]);
+  await settle();
+  assert.deepEqual(anki.notes.get(A).tags, ["obsidian", "Leech", "marked"]);
+
+  // They are no reason to update a card either
+  assert.deepEqual(await sync(vault), [
+    "Nothing to do. Everything is up to date",
+  ]);
+});
+
 test("a failed update is reported for its card", async () => {
   anki.seed(A, basic("Q", "old"));
   anki.failing.add("updateNoteFields");

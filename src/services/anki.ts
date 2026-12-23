@@ -16,7 +16,7 @@ import {
   codeDeckExtension,
   sourceDeckExtension,
 } from "src/constants";
-import { missingTags } from "src/utils";
+import { missingTags, obsoleteTags } from "src/utils";
 
 export class Anki {
   /**
@@ -139,7 +139,7 @@ export class Anki {
     });
     return [
       ...missingTags(newTags, oldTags).map(action("addTags")),
-      ...missingTags(oldTags, newTags).map(action("removeTags")),
+      ...obsoleteTags(oldTags, newTags).map(action("removeTags")),
     ];
   }
 

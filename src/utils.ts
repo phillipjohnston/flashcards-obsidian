@@ -14,6 +14,16 @@ export function missingTags(tags: string[], from: string[]): string[] {
   return tags.filter((tag) => !present.has(tag.toLowerCase()));
 }
 
+/** Tags that Anki sets itself: on cards that keep being failed, and by "Mark Note". */
+const ankiTags = ["leech", "marked"];
+
+/** The tags to remove from a note in Anki because its card does not have them. */
+export function obsoleteTags(noteTags: string[], cardTags: string[]): string[] {
+  return missingTags(noteTags, cardTags).filter(
+    (tag) => !ankiTags.includes(tag.toLowerCase())
+  );
+}
+
 export const errorMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
