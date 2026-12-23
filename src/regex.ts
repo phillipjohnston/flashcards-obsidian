@@ -6,7 +6,7 @@ export class Regex {
   markdownImageLinks: RegExp;
   wikiAudioLinks: RegExp;
   htmlImgTags: RegExp;
-  cardsToDelete: RegExp;
+  orphanIds: RegExp;
   tagHierarchy: RegExp;
   flashscardsWithTag: RegExp;
   cardsInlineStyle: RegExp;
@@ -32,19 +32,29 @@ export class Regex {
 
     this.htmlImgTags = /<img src='([^']+)'/g;
 
-    this.cardsToDelete = /^\s*(?:\n)(?:\^(\d{13}))(?:\n\s*?)?/gm;
+    // A block ID below a blank line. The match covers the blank lines after it,
+    // but not the indentation of the next line with content.
+    this.orphanIds = /(?<=^\s*\n)\^(\d{13})(?:[ \t]*\n)*/gm;
 
     this.tagHierarchy = /\//gm;
 
     // Cards
     const flags = "gimu";
+    // Not preceded by text, or it would be the target of a [[Note#^ID]] link
+    const id = "(?<!\\S)\\^\\d{13}";
+    // Anchored to the start of a line, or the question could begin in the middle
+    // of a tag that it is not allowed to contain.
     // https://regex101.com/r/p3yQwY/2
     let str =
-      "( {0,3}[#]*)((?:(?!#" +
+      "^( {0,3}[#]*)((?:(?!#" +
       settings.flashcardsTag +
-      "\\b)[^\\n]\\n?)+?)(#" +
+      "\\b|" +
+      id +
+      ")[^\\n]\\n?)+?)(#" +
       settings.flashcardsTag +
-      "(?:[/-]reverse)?)(?![/\\-\\w])((?: *#[\\p{Number}\\p{Letter}\\-\\/_]+)*) *?\\n+((?:[^\\n]\\n?)*?(?=\\^\\d{13}|$))(?:\\^(\\d{13}))?";
+      "(?:[/-]reverse)?)(?![/\\-\\w])((?: *#[\\p{Number}\\p{Letter}\\-\\/_]+)*) *?\\n+((?:[^\\n]\\n?)*?(?=" +
+      id +
+      "|$))(?:\\^(\\d{13}))?";
     this.flashscardsWithTag = new RegExp(str, flags);
 
     // https://regex101.com/r/8wmOo8/1
@@ -58,30 +68,25 @@ export class Regex {
         : settings.inlineSeparatorReverse;
     // sepLongest is the longest between the inlineSeparator and the inlineSeparatorReverse because if the order is ::|::: then always the first will be matched
     // sepShortest is the shortest
-    if (settings.inlineID) {
-      str =
-        "( {0,3}[#]{0,6})?(?:(?:[\\t ]*)(?:\\d\\.|[-+*]|#{1,6}))?(.+?) ?(" +
-        sepLongest +
-        "|" +
-        sepShortest +
-        ") ?(.+?)((?: *#[\\p{Number}\\p{Letter}\\-\\/_]+)+)?(?:\\s+\\^(\\d{13})|$)";
-    } else {
-      str =
-        "( {0,3}[#]{0,6})?(?:(?:[\\t ]*)(?:\\d\\.|[-+*]|#{1,6}))?(.+?) ?(" +
-        sepLongest +
-        "|" +
-        sepShortest +
-        ") ?(.+?)((?: *#[\\p{Number}\\p{Letter}\\-\\/_]+)+|$)(?:\\n\\^(\\d{13}))?";
-    }
+    // The ID is on the same line or at the start of the next one, whatever the
+    // inlineID setting is now. Past a blank line it belongs to a deleted card.
+    str =
+      "( {0,3}[#]{0,6})?(?:(?:[\\t ]*)(?:\\d+\\.|[-+*]|#{1,6}))?(.+?) ?(" +
+      sepLongest +
+      "|" +
+      sepShortest +
+      ") ?(.+?)((?: *#[\\p{Number}\\p{Letter}\\-\\/_]+)+)?(?:(?:[ \\t]+|[ \\t]*\\n[ \\t]*)\\^(\\d{13})|[ \\t]*$)";
     this.cardsInlineStyle = new RegExp(str, flags);
 
     // https://regex101.com/r/HOXF5E/1
     str =
-      "( {0,3}[#]*)((?:(?!#" +
+      "^( {0,3}[#]*)((?:(?!#" +
       settings.flashcardsTag +
-      "\\b)[^\\n]\\n?)+?)(#" +
+      "\\b|" +
+      id +
+      ")[^\\n]\\n?)+?)(#" +
       settings.flashcardsTag +
-      "[/-]spaced)((?: *#[\\p{Number}\\p{Letter}-]+)*) *\\n?(?:\\^(\\d{13}))?";
+      "[/-]spaced)((?: *#[\\p{Number}\\p{Letter}\\-\\/_]+)*)[ \\t]*(?:\\n?\\^(\\d{13})|\\n|$)";
     this.cardsSpacedStyle = new RegExp(str, flags);
 
     // Overlapping cloze: a title line tagged #<tag>/overlap followed by a list

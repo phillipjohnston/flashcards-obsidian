@@ -5,6 +5,8 @@ export const {
   CardsService,
   Parser,
   Regex,
+  fencedCodeRanges,
+  frontmatterLength,
   obsidian,
 } = require("./build/bundle.cjs");
 
@@ -29,14 +31,22 @@ export const settings = (overrides = {}) => ({
   ...overrides,
 });
 
-export const parse = (file, overrides = {}) => {
+const parser = (overrides) => {
   const s = settings(overrides);
-  return new Parser(new Regex(s), s).generateFlashcards(
-    file,
-    "Deck",
-    "Vault",
-    "Note"
-  );
+  return new Parser(new Regex(s), s);
+};
+
+export const parse = (file, overrides = {}) =>
+  parser(overrides).generateFlashcards(file, "Deck", "Vault", "Note");
+
+/** The file without its orphaned IDs, and what those IDs are. */
+export const removeOrphans = (file, overrides = {}) => {
+  const orphans = parser(overrides).getOrphanIds(file, parse(file, overrides));
+  let result = file;
+  for (const { offset, length } of [...orphans].reverse()) {
+    result = result.slice(0, offset) + result.slice(offset + length);
+  }
+  return { ids: orphans.map((o) => o.id), file: result };
 };
 
 /**

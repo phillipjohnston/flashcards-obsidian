@@ -6,7 +6,7 @@ import {
   Notice,
   TFile,
 } from "obsidian";
-import { Parser } from "src/services/parser";
+import { OrphanId, Parser } from "src/services/parser";
 import { ISettings } from "src/settings";
 import { Card } from "src/entities/card";
 import { arrayBufferToBase64 } from "src/utils";
@@ -81,12 +81,6 @@ export class CardsService {
         this.file += "\n";
       }
 
-      // TODO with empty check that does not call ankiCards line
-      const ankiBlocks = this.parser.getAnkiIDsBlocks(this.file);
-      const ankiCards = ankiBlocks
-        ? await this.anki.getCards(this.getAnkiIDs(ankiBlocks))
-        : undefined;
-
       const cards: Card[] = this.parser.generateFlashcards(
         this.file,
         deckName,
@@ -97,10 +91,15 @@ export class CardsService {
           ? String(frontmatter["cards-overlap"])
           : undefined
       );
+      const orphanIds = this.parser.getOrphanIds(this.file, cards);
+      const cardsToDelete = [...new Set(orphanIds.map(({ id }) => id))];
+      const ankiCards = await this.anki.getCards(
+        cards.filter((card) => card.inserted).map((card) => card.id)
+      );
+
       const [cardsToCreate, cardsToUpdate, cardsNotInAnki] =
         this.filterByUpdate(ankiCards, cards);
       const cardIds: number[] = this.getCardsIds(ankiCards, cards);
-      const cardsToDelete: number[] = this.parser.getCardsToDelete(this.file);
 
       console.info("Flashcards: Cards to create");
       console.info(cardsToCreate);
@@ -119,7 +118,7 @@ export class CardsService {
       console.info(cardsNotInAnki);
 
       this.insertMedias(cards, sourcePath);
-      await this.deleteCardsOnAnki(cardsToDelete, ankiBlocks);
+      await this.deleteCardsOnAnki(cardsToDelete, orphanIds);
       await this.updateCardsOnAnki(cardsToUpdate);
       await this.insertCardsOnAnki(cardsToCreate);
 
@@ -341,7 +340,7 @@ export class CardsService {
 
   public async deleteCardsOnAnki(
     cards: number[],
-    ankiBlocks: RegExpMatchArray[]
+    orphanIds: OrphanId[]
   ): Promise<number> {
     if (!cards.length) return 0;
 
@@ -371,31 +370,14 @@ export class CardsService {
     }
 
     // Remove the orphaned ID blocks (block IDs with no content above them)
-    let deletedCards = 0;
-    for (const block of ankiBlocks) {
-      if (cards.includes(Number(block[1]))) {
-        this.fileEdits.push({
-          offset: block.index,
-          remove: block[0].length,
-          insert: "",
-        });
-        deletedCards++;
-      }
+    for (const { offset, length } of orphanIds) {
+      this.fileEdits.push({ offset, remove: length, insert: "" });
     }
     this.notifications.push(
-      `Deleted successfully ${deletedCards}/${cards.length} cards.`
+      `Deleted successfully ${cards.length}/${cards.length} cards.`
     );
 
-    return deletedCards;
-  }
-
-  private getAnkiIDs(blocks: RegExpMatchArray[]): number[] {
-    const IDs: number[] = [];
-    for (const b of blocks) {
-      IDs.push(Number(b[1]));
-    }
-
-    return IDs;
+    return cards.length;
   }
 
   public filterByUpdate(ankiCards: NoteInfo[], generatedCards: Card[]) {

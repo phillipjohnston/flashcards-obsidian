@@ -14,10 +14,37 @@ import {
 } from "src/entities/overlapcard";
 import { escapeMarkdown, substituteSep } from "src/utils";
 import { Card, CardContent } from "src/entities/card";
+import {
+  blankOut,
+  fencedCodeRanges,
+  frontmatterLength,
+  inRanges,
+  Range,
+} from "src/services/markdown";
+
+// Stand in for a # and for the line break of a blank line inside fenced code
+const maskedHash = "\uFDD0";
+const maskedBlankLine = "\uFDD1";
+
+/** An Anki ID in the file whose card was deleted. */
+export interface OrphanId {
+  id: number;
+  offset: number;
+  length: number;
+}
 
 /** The note being parsed, and what its cards have in common. */
 interface ParsedNote {
+  /**
+   * The file as searched for cards, with the same offsets as the real one:
+   * - The frontmatter is blank, so that it is not part of a question.
+   * - Each # in fenced code is masked, so that code cannot contain a card.
+   * - Blank lines in fenced code are masked, so that they do not end a card.
+   */
   file: string;
+  fences: Range[];
+  /** The answers of tagged cards and the items of overlapping cloze cards. */
+  bodies: Range[];
   headings: RegExpMatchArray[];
   deck: string;
   vault: string;
@@ -52,8 +79,20 @@ export class Parser {
     globalTags: string[] = [],
     overlapSpec: string = undefined
   ): Card[] {
+    const fences = fencedCodeRanges(file);
+    file = blankOut(file, [{ start: 0, end: frontmatterLength(file) }]);
+    for (const { start, end } of fences) {
+      const code = file
+        .slice(start, end)
+        .replace(/#/g, maskedHash)
+        .replace(/(?<=\n)\n/g, maskedBlankLine);
+      file = file.slice(0, start) + code + file.slice(end);
+    }
+
     const note: ParsedNote = {
       file,
+      fences,
+      bodies: [],
       deck,
       vault,
       // https://regex101.com/r/agSp9X/4
@@ -66,11 +105,14 @@ export class Parser {
       globalTags,
     };
 
+    // In this order, because each kind leaves out what is part of an earlier one
+    const overlapCards = this.generateOverlapCards(note, overlapSpec);
+    const withoutOverlaps = { ...note, file: blankOut(file, note.bodies) };
     const cards: Card[] = [
-      ...this.generateCardsWithTag(note),
+      ...overlapCards,
+      ...this.generateCardsWithTag(withoutOverlaps),
+      ...this.generateSpacedCards(withoutOverlaps),
       ...this.generateInlineCards(note),
-      ...this.generateSpacedCards(note),
-      ...this.generateOverlapCards(note, overlapSpec),
     ];
     cards.sort((a, b) => a.endOffset - b.endOffset);
 
@@ -130,6 +172,39 @@ export class Parser {
     }
 
     return context;
+  }
+
+  private findMatches(file: string, regex: RegExp): RegExpMatchArray[] {
+    return Array.from(file.matchAll(regex), (match) => {
+      match.forEach((group, i) => {
+        match[i] = group
+          ?.split(maskedHash)
+          .join("#")
+          .split(maskedBlankLine)
+          .join("\n");
+      });
+      return match;
+    });
+  }
+
+  /**
+   * Whether a match is only text inside another card. It would otherwise become
+   * a card of its own that shares the ID below the enclosing card.
+   *
+   * Earlier versions did sync such text as a separate card. That shows as an ID
+   * on the match's own line, or as two IDs in a row. Those are still returned,
+   * so that the sync sees two cards with one ID and leaves the ID alone.
+   */
+  private isPartOfAnotherCard(
+    { file, bodies }: ParsedNote,
+    match: RegExpMatchArray,
+    offset: number
+  ): boolean {
+    const after = file.slice(match.index + match[0].length);
+    const hasOwnId =
+      /\S[ \t]+\^\d{13}$/.test(match[0]) ||
+      (/\^\d{13}$/.test(match[0]) && /^[ \t]*\n\^\d{13}/.test(after));
+    return inRanges(bodies, offset) && !hasOwnId;
   }
 
   /** The question, below its ancestor headings in context-aware mode. */
@@ -192,21 +267,31 @@ export class Parser {
   }
 
   private generateSpacedCards(note: ParsedNote): Spacedcard[] {
-    return [...note.file.matchAll(this.regex.cardsSpacedStyle)].map(
-      (match) =>
-        new Spacedcard(
-          this.cardContent(note, match, ["Prompt"], "", {
-            reversed: false,
-            tags: match[4],
-            id: match[5],
-          })
-        )
-    );
+    return this.findMatches(note.file, this.regex.cardsSpacedStyle)
+      .filter((match) => {
+        const tagOffset = match.index + match[1].length + match[2].length;
+        return !this.isPartOfAnotherCard(note, match, tagOffset);
+      })
+      .map(
+        (match) =>
+          new Spacedcard(
+            this.cardContent(note, match, ["Prompt"], "", {
+              reversed: false,
+              tags: match[4],
+              id: match[5],
+            })
+          )
+      );
   }
 
   private generateInlineCards(note: ParsedNote): Inlinecard[] {
-    return [...note.file.matchAll(this.regex.cardsInlineStyle)]
-      .filter((match) => !/^(cards-deck|tags)/i.test(match[2]))
+    return this.findMatches(note.file, this.regex.cardsInlineStyle)
+      .filter(
+        (match) =>
+          !/^(cards-deck|tags)/i.test(match[2]) &&
+          !inRanges(note.fences, match.index) &&
+          !this.isPartOfAnotherCard(note, match, match.index)
+      )
       .map(
         (match) =>
           new Inlinecard(
@@ -220,15 +305,20 @@ export class Parser {
   }
 
   private generateCardsWithTag(note: ParsedNote): Flashcard[] {
-    return [...note.file.matchAll(this.regex.flashscardsWithTag)].map(
-      (match) =>
-        new Flashcard(
+    return this.findMatches(note.file, this.regex.flashscardsWithTag).map(
+      (match) => {
+        const end = match.index + match[0].length;
+        const header = [match[1], match[2], match[3], match[4]].join("");
+        note.bodies.push({ start: match.index + header.length, end });
+
+        return new Flashcard(
           this.cardContent(note, match, ["Front", "Back"], match[5], {
             reversed: /[/-]reverse$/i.test(match[3]),
             tags: match[4],
             id: match[6],
           })
-        )
+        );
+      }
     );
   }
 
@@ -247,9 +337,9 @@ export class Parser {
     note: ParsedNote,
     noteSpec: string | undefined
   ): Overlapcard[] {
-    const { file, vault } = note;
+    const { file, vault, bodies } = note;
     const cards: Overlapcard[] = [];
-    const matches = [...file.matchAll(this.regex.cardsOverlapStyle)];
+    const matches = this.findMatches(file, this.regex.cardsOverlapStyle);
     const baseSpec = normalizeOverlapSpec(
       noteSpec,
       normalizeOverlapSpec(this.settings.overlapDefaults)
@@ -274,10 +364,15 @@ export class Parser {
       const listItem = /^([ \t]*)(\d+[.)]|[-+*])[ \t]+(.*)$/;
       const indentOf = (s: string) =>
         s.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
-      const itemLines = match[7].split("\n").filter((l) => l.trim());
+      const itemLines = match[7].replace(/\n$/, "").split("\n");
+      let end = match.index + match[0].indexOf("\n") + 1;
       const listMode = itemLines.length > 0 && listItem.test(itemLines[0]);
       const items: { text: string; ordered: boolean }[] = [];
       for (const line of itemLines) {
+        if (!line.trim()) {
+          end += line.length + 1;
+          continue;
+        }
         const m = line.match(listItem);
         if (listMode) {
           if (!m) break;
@@ -288,8 +383,10 @@ export class Parser {
           if (m && headerIsListItem && indentOf(m[1]) <= headerIndent) break;
           items.push({ text: line.trim(), ordered: false });
         }
+        end += line.length + 1;
       }
       if (items.length === 0) continue;
+      bodies.push({ start: match.index, end: Math.min(end, file.length) });
 
       const originalTitle = match[2].trim();
       const title = this.withContext(
@@ -370,11 +467,18 @@ export class Parser {
     return texts.some((text) => /<code\b[^>]*>.*?<\/code>/is.test(text));
   }
 
-  public getCardsToDelete(file: string): number[] {
-    // Find block IDs with no content above it
-    return [...file.matchAll(this.regex.cardsToDelete)].map((match) => {
-      return Number(match[1]);
-    });
+  /**
+   * Finds the IDs whose card was deleted, i.e. that have no content above them.
+   * @param cards The cards of the file. An ID that one of them has is in use.
+   */
+  public getOrphanIds(file: string, cards: Card[]): OrphanId[] {
+    const inUse = new Set(cards.map((card) => card.id));
+    const fences = fencedCodeRanges(file);
+    return Array.from(file.matchAll(this.regex.orphanIds), (match) => ({
+      id: Number(match[1]),
+      offset: match.index,
+      length: match[0].length,
+    })).filter(({ id, offset }) => !inUse.has(id) && !inRanges(fences, offset));
   }
 
   private parseLine(str: string, vaultName: string) {
@@ -470,9 +574,5 @@ export class Parser {
     }
 
     return tags;
-  }
-
-  public getAnkiIDsBlocks(file: string): RegExpMatchArray[] {
-    return Array.from(file.matchAll(/\^(\d{13})\s*/gm));
   }
 }
