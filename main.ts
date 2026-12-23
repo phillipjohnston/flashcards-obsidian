@@ -3,6 +3,7 @@ import { ISettings } from "src/settings";
 import { SettingsTab } from "src/gui/settings-tab";
 import { CardsService } from "src/services/cards";
 import { noticeTimeout, flashcardsIcon } from "src/constants";
+import { errorMessage } from "src/utils";
 
 export default class ObsidianFlashcard extends Plugin {
   settings: ISettings;
@@ -11,7 +12,6 @@ export default class ObsidianFlashcard extends Plugin {
   async onload() {
     addIcon("flashcards", flashcardsIcon);
 
-    // TODO test when file did not insert flashcards, but one of them is in Anki already
     const saved = await this.loadData();
     this.settings = Object.assign(this.getDefaultSettings(), saved ?? {});
     this.cardsService = new CardsService(this.app, this.settings);
@@ -43,10 +43,6 @@ export default class ObsidianFlashcard extends Plugin {
     this.addSettingTab(new SettingsTab(this.app, this));
   }
 
-  async onunload() {
-    await this.saveData(this.settings);
-  }
-
   private getDefaultSettings(): ISettings {
     return {
       contextAwareMode: true,
@@ -76,10 +72,10 @@ export default class ObsidianFlashcard extends Plugin {
         for (const r of res) {
           new Notice(r, noticeTimeout);
         }
-        console.log(res);
       })
       .catch((err) => {
-        Error(err);
+        console.error(err);
+        new Notice("Error: " + errorMessage(err), noticeTimeout);
       });
   }
 }
