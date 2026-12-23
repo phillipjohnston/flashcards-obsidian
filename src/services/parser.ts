@@ -13,7 +13,18 @@ import {
   specAskAll,
 } from "src/entities/overlapcard";
 import { escapeMarkdown, substituteSep } from "src/utils";
-import { Card } from "src/entities/card";
+import { Card, CardContent } from "src/entities/card";
+
+/** The note being parsed, and what its cards have in common. */
+interface ParsedNote {
+  file: string;
+  headings: RegExpMatchArray[];
+  deck: string;
+  vault: string;
+  /** The link back to the note, or an empty string without source support. */
+  source: string;
+  globalTags: string[];
+}
 
 export class Parser {
   private regex: Regex;
@@ -37,44 +48,30 @@ export class Parser {
     file: string,
     deck: string,
     vault: string,
-    note: string,
+    noteName: string,
     globalTags: string[] = [],
     overlapSpec: string = undefined
   ): Card[] {
-    const contextAware = this.settings.contextAwareMode;
-    let cards: Card[] = [];
-    let headings: RegExpMatchArray[] = [];
-
-    if (contextAware) {
+    const note: ParsedNote = {
+      file,
+      deck,
+      vault,
       // https://regex101.com/r/agSp9X/4
-      headings = [...file.matchAll(this.regex.headingsRegex)];
-    }
+      headings: this.settings.contextAwareMode
+        ? [...file.matchAll(this.regex.headingsRegex)]
+        : [],
+      source: this.settings.sourceSupport
+        ? this.substituteObsidianLinks(`[[${noteName}]]`, vault)
+        : "",
+      globalTags,
+    };
 
-    // filter  in cacheCodeSections only the objects with type "code"
-    // the line is 0-indexed
-    // const codeSections = this.app.metadataCache.getFileCache(this.app.workspace.getActiveFile()).sections.filter(section => section.type === "code")
-
-    note = this.substituteObsidianLinks(`[[${note}]]`, vault);
-    cards = cards.concat(
-      this.generateCardsWithTag(file, headings, deck, vault, note, globalTags)
-    );
-    cards = cards.concat(
-      this.generateInlineCards(file, headings, deck, vault, note, globalTags)
-    );
-    cards = cards.concat(
-      this.generateSpacedCards(file, headings, deck, vault, note, globalTags)
-    );
-    cards = cards.concat(
-      this.generateOverlapCards(
-        file,
-        headings,
-        deck,
-        vault,
-        note,
-        globalTags,
-        overlapSpec
-      )
-    );
+    const cards: Card[] = [
+      ...this.generateCardsWithTag(note),
+      ...this.generateInlineCards(note),
+      ...this.generateSpacedCards(note),
+      ...this.generateOverlapCards(note, overlapSpec),
+    ];
     cards.sort((a, b) => a.endOffset - b.endOffset);
 
     const defaultAnkiTag = this.settings.defaultAnkiTag;
@@ -135,204 +132,104 @@ export class Parser {
     return context;
   }
 
-  private generateSpacedCards(
-    file: string,
-    headings: RegExpMatchArray[],
-    deck: string,
-    vault: string,
-    note: string,
-    globalTags: string[] = []
-  ) {
-    const contextAware = this.settings.contextAwareMode;
-    const cards: Spacedcard[] = [];
-    const matches = [...file.matchAll(this.regex.cardsSpacedStyle)];
-
-    for (const match of matches) {
-      const reversed = false;
-      let headingLevel = -1;
-      if (match[1]) {
-        headingLevel =
-          match[1].trim().length !== 0 ? match[1].trim().length : -1;
-      }
-      // Match.index - 1 because otherwise in the context there will be even match[1], i.e. the question itself
-      const context = contextAware
-        ? this.getContext(headings, match.index - 1, headingLevel)
-        : "";
-
-      const originalPrompt = match[2].trim();
-      let prompt = contextAware
-        ? [...context, match[2].trim()].join(
-            `${this.settings.contextSeparator}`
-          )
-        : match[2].trim();
-      let medias: string[] = this.getImageLinks(prompt);
-      medias = medias.concat(this.getAudioLinks(prompt));
-      prompt = this.parseLine(prompt, vault);
-
-      const endingLine = match.index + match[0].length;
-      const tags: string[] = this.parseTags(match[4], globalTags);
-      const id: number = match[5] ? Number(match[5]) : -1;
-      const inserted: boolean = match[5] ? true : false;
-      const fields: Record<string, string> = { Prompt: prompt };
-      if (this.settings.sourceSupport) {
-        fields["Source"] = note;
-      }
-      const containsCode = this.containsCode([prompt]);
-
-      const card = new Spacedcard({
-        id,
-        deckName: deck,
-        initialContent: originalPrompt,
-        fields,
-        reversed,
-        endOffset: endingLine,
-        tags,
-        inserted,
-        mediaNames: medias,
-        containsCode,
-      });
-      cards.push(card);
-    }
-
-    return cards;
+  /** The question, below its ancestor headings in context-aware mode. */
+  private withContext(
+    { headings }: ParsedNote,
+    index: number,
+    headingLevel: number,
+    question: string
+  ): string {
+    if (!this.settings.contextAwareMode) return question;
+    // index - 1 because otherwise the context would include the question itself
+    return [
+      ...this.getContext(headings, index - 1, headingLevel),
+      question,
+    ].join(this.settings.contextSeparator);
   }
 
-  private generateInlineCards(
-    file: string,
-    headings: RegExpMatchArray[],
-    deck: string,
-    vault: string,
-    note: string,
-    globalTags: string[] = []
-  ) {
-    const contextAware = this.settings.contextAwareMode;
-    const cards: Inlinecard[] = [];
-    const matches = [...file.matchAll(this.regex.cardsInlineStyle)];
+  /**
+   * Builds a card from a match whose first two groups are the heading marks and
+   * the question.
+   * @param sides The names of the Anki fields for the question and the answer.
+   */
+  private cardContent(
+    note: ParsedNote,
+    match: RegExpMatchArray,
+    sides: [string, string?],
+    answer: string,
+    { reversed, tags, id }: { reversed: boolean; tags: string; id: string }
+  ): CardContent {
+    const initialContent = match[2].trim();
+    const question = this.withContext(
+      note,
+      match.index,
+      match[1]?.trim().length || -1,
+      initialContent
+    );
+    const texts = sides.length === 2 ? [question, answer.trim()] : [question];
 
-    for (const match of matches) {
-      if (
-        match[2].toLowerCase().startsWith("cards-deck") ||
-        match[2].toLowerCase().startsWith("tags")
-      ) {
-        continue;
-      }
-
-      const reversed: boolean =
-        match[3] === this.settings.inlineSeparatorReverse;
-      let headingLevel = -1;
-      if (match[1]) {
-        headingLevel =
-          match[1].trim().length !== 0 ? match[1].trim().length : -1;
-      }
-      // Match.index - 1 because otherwise in the context there will be even match[1], i.e. the question itself
-      const context = contextAware
-        ? this.getContext(headings, match.index - 1, headingLevel)
-        : "";
-
-      const originalQuestion = match[2].trim();
-      let question = contextAware
-        ? [...context, match[2].trim()].join(
-            `${this.settings.contextSeparator}`
-          )
-        : match[2].trim();
-      let answer = match[4].trim();
-      let medias: string[] = this.getImageLinks(question);
-      medias = medias.concat(this.getImageLinks(answer));
-      medias = medias.concat(this.getAudioLinks(answer));
-      question = this.parseLine(question, vault);
-      answer = this.parseLine(answer, vault);
-
-      const endingLine = match.index + match[0].length;
-      const tags: string[] = this.parseTags(match[5], globalTags);
-      const id: number = match[6] ? Number(match[6]) : -1;
-      const inserted: boolean = match[6] ? true : false;
-      const fields: Record<string, string> = { Front: question, Back: answer };
-      if (this.settings.sourceSupport) {
-        fields["Source"] = note;
-      }
-      const containsCode = this.containsCode([question, answer]);
-
-      const card = new Inlinecard({
-        id,
-        deckName: deck,
-        initialContent: originalQuestion,
-        fields,
-        reversed,
-        endOffset: endingLine,
-        tags,
-        inserted,
-        mediaNames: medias,
-        containsCode,
-      });
-      cards.push(card);
+    const fields: Record<string, string> = {};
+    texts.forEach((text, i) => {
+      fields[sides[i]] = this.parseLine(text, note.vault);
+    });
+    const containsCode = this.containsCode(Object.values(fields));
+    if (note.source) {
+      fields["Source"] = note.source;
     }
 
-    return cards;
+    return {
+      id: id ? Number(id) : -1,
+      deckName: note.deck,
+      initialContent,
+      fields,
+      reversed,
+      endOffset: match.index + match[0].length,
+      tags: this.parseTags(tags, note.globalTags),
+      inserted: !!id,
+      mediaNames: texts.flatMap((text) => this.getMediaLinks(text)),
+      containsCode,
+    };
   }
 
-  private generateCardsWithTag(
-    file: string,
-    headings: RegExpMatchArray[],
-    deck: string,
-    vault: string,
-    note: string,
-    globalTags: string[] = []
-  ) {
-    const contextAware = this.settings.contextAwareMode;
-    const cards: Flashcard[] = [];
-    const matches = [...file.matchAll(this.regex.flashscardsWithTag)];
+  private generateSpacedCards(note: ParsedNote): Spacedcard[] {
+    return [...note.file.matchAll(this.regex.cardsSpacedStyle)].map(
+      (match) =>
+        new Spacedcard(
+          this.cardContent(note, match, ["Prompt"], "", {
+            reversed: false,
+            tags: match[4],
+            id: match[5],
+          })
+        )
+    );
+  }
 
-    for (const match of matches) {
-      const reversed: boolean =
-        match[3].trim().toLowerCase() ===
-          `#${this.settings.flashcardsTag}-reverse` ||
-        match[3].trim().toLowerCase() ===
-          `#${this.settings.flashcardsTag}/reverse`;
-      const headingLevel = match[1].trim().length !== 0 ? match[1].length : -1;
-      // Match.index - 1 because otherwise in the context there will be even match[1], i.e. the question itself
-      const context = contextAware
-        ? this.getContext(headings, match.index - 1, headingLevel)
-        : "";
-
-      const originalQuestion = match[2].trim();
-      let question = contextAware
-        ? [...context, match[2].trim()].join(
-            `${this.settings.contextSeparator}`
+  private generateInlineCards(note: ParsedNote): Inlinecard[] {
+    return [...note.file.matchAll(this.regex.cardsInlineStyle)]
+      .filter((match) => !/^(cards-deck|tags)/i.test(match[2]))
+      .map(
+        (match) =>
+          new Inlinecard(
+            this.cardContent(note, match, ["Front", "Back"], match[4], {
+              reversed: match[3] === this.settings.inlineSeparatorReverse,
+              tags: match[5],
+              id: match[6],
+            })
           )
-        : match[2].trim();
-      let answer = match[5].trim();
-      let medias: string[] = this.getImageLinks(question);
-      medias = medias.concat(this.getImageLinks(answer));
-      medias = medias.concat(this.getAudioLinks(answer));
-      question = this.parseLine(question, vault);
-      answer = this.parseLine(answer, vault);
+      );
+  }
 
-      const endingLine = match.index + match[0].length;
-      const tags: string[] = this.parseTags(match[4], globalTags);
-      const id: number = match[6] ? Number(match[6]) : -1;
-      const inserted: boolean = match[6] ? true : false;
-      const fields: Record<string, string> = { Front: question, Back: answer };
-      if (this.settings.sourceSupport) {
-        fields["Source"] = note;
-      }
-      const containsCode = this.containsCode([question, answer]);
-
-      const card = new Flashcard({
-        id,
-        deckName: deck,
-        initialContent: originalQuestion,
-        fields,
-        reversed,
-        endOffset: endingLine,
-        tags,
-        inserted,
-        mediaNames: medias,
-        containsCode,
-      });
-      cards.push(card);
-    }
-
-    return cards;
+  private generateCardsWithTag(note: ParsedNote): Flashcard[] {
+    return [...note.file.matchAll(this.regex.flashscardsWithTag)].map(
+      (match) =>
+        new Flashcard(
+          this.cardContent(note, match, ["Front", "Back"], match[5], {
+            reversed: /[/-]reverse$/i.test(match[3]),
+            tags: match[4],
+            id: match[6],
+          })
+        )
+    );
   }
 
   /**
@@ -347,15 +244,10 @@ export class Parser {
    * in either spec overrides it (card beats note beats setting).
    */
   private generateOverlapCards(
-    file: string,
-    headings: RegExpMatchArray[],
-    deck: string,
-    vault: string,
-    note: string,
-    globalTags: string[] = [],
-    noteSpec: string = undefined
-  ) {
-    const contextAware = this.settings.contextAwareMode;
+    note: ParsedNote,
+    noteSpec: string | undefined
+  ): Overlapcard[] {
+    const { file, vault } = note;
     const cards: Overlapcard[] = [];
     const matches = [...file.matchAll(this.regex.cardsOverlapStyle)];
     const baseSpec = normalizeOverlapSpec(
@@ -399,19 +291,19 @@ export class Parser {
       }
       if (items.length === 0) continue;
 
-      const context = contextAware
-        ? this.getContext(headings, match.index - 1, headingLevel)
-        : [];
       const originalTitle = match[2].trim();
-      const title = contextAware
-        ? [...context, originalTitle].join(this.settings.contextSeparator)
-        : originalTitle;
+      const title = this.withContext(
+        note,
+        match.index,
+        headingLevel,
+        originalTitle
+      );
 
-      let medias: string[] = this.getImageLinks(title);
+      const medias = [title, ...items.map((item) => item.text)].flatMap(
+        (text) => this.getMediaLinks(text)
+      );
       const lines: string[] = [`<b>${this.parseInline(title, vault)}</b>`];
       items.forEach((item, i) => {
-        medias = medias.concat(this.getImageLinks(item.text));
-        medias = medias.concat(this.getAudioLinks(item.text));
         const prefixNum = item.ordered ? `${i + 1}. ` : "";
         lines.push(
           `${prefixNum}{{c${i + 1}::${this.parseInline(item.text, vault)}}}`
@@ -428,11 +320,11 @@ export class Parser {
 
       const fields: Record<string, string> = {
         [overlapTextField]: lines.join("<br>"),
-        [overlapExtraField]: this.settings.sourceSupport ? note : "",
+        [overlapExtraField]: note.source,
         [overlapSettingsField]: normalizeOverlapSpec(inlineSpec, baseSpec),
       };
 
-      const tags: string[] = this.parseTags(match[3], globalTags);
+      const tags: string[] = this.parseTags(match[3], note.globalTags);
       const id: number = match[6] ? Number(match[6]) : -1;
       const inserted = !!match[6];
       const endOffset =
@@ -442,7 +334,7 @@ export class Parser {
         new Overlapcard(
           {
             id,
-            deckName: deck,
+            deckName: note.deck,
             initialContent: originalTitle,
             fields,
             reversed: false,
@@ -474,13 +366,8 @@ export class Parser {
       .replace(/^<p>([\s\S]*)<\/p>$/, "$1");
   }
 
-  public containsCode(str: string[]): boolean {
-    for (const s of str) {
-      if (s.match(this.regex.codeBlock)) {
-        return true;
-      }
-    }
-    return false;
+  private containsCode(texts: string[]): boolean {
+    return texts.some((text) => /<code\b[^>]*>.*?<\/code>/is.test(text));
   }
 
   public getCardsToDelete(file: string): number[] {
@@ -501,31 +388,15 @@ export class Parser {
     );
   }
 
-  private getImageLinks(str: string) {
-    const wikiMatches = str.matchAll(this.regex.wikiImageLinks);
-    const markdownMatches = str.matchAll(this.regex.markdownImageLinks);
-    const links: string[] = [];
-
-    for (const wikiMatch of wikiMatches) {
-      links.push(wikiMatch[1]);
-    }
-
-    for (const markdownMatch of markdownMatches) {
-      links.push(decodeURIComponent(markdownMatch[1]));
-    }
-
-    return links;
-  }
-
-  private getAudioLinks(str: string) {
-    const wikiMatches = str.matchAll(this.regex.wikiAudioLinks);
-    const links: string[] = [];
-
-    for (const wikiMatch of wikiMatches) {
-      links.push(wikiMatch[1]);
-    }
-
-    return links;
+  /** The names of the images and audio files embedded in a text. */
+  private getMediaLinks(str: string): string[] {
+    const names = (regex: RegExp) =>
+      Array.from(str.matchAll(regex), (match) => match[1]);
+    return [
+      ...names(this.regex.wikiImageLinks),
+      ...names(this.regex.markdownImageLinks).map(decodeURIComponent),
+      ...names(this.regex.wikiAudioLinks),
+    ];
   }
 
   public updateCardSource(cards: Card[]) {

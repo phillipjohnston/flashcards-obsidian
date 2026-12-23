@@ -120,3 +120,8 @@ test("math becomes MathJax delimiters and images become img tags", () => {
   assert.equal(card.fields.Back, "<p>\\(x_1\\) <img src='dir__a.png'></p>");
   assert.deepEqual(card.mediaNames, ["dir/a.png"]);
 });
+
+test("audio in the question is uploaded too", () => {
+  const [card] = parse("Say ![[q.mp3]] #card\n![[a.mp3]]\n");
+  assert.deepEqual(card.mediaNames, ["q.mp3", "a.mp3"]);
+});

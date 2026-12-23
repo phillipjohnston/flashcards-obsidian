@@ -6,7 +6,6 @@ export class Regex {
   markdownImageLinks: RegExp;
   wikiAudioLinks: RegExp;
   htmlImgTags: RegExp;
-  codeBlock: RegExp;
   cardsToDelete: RegExp;
   tagHierarchy: RegExp;
   flashscardsWithTag: RegExp;
@@ -32,8 +31,6 @@ export class Regex {
       /!\[\[(.*\.(?:mp3|webm|wav|m4a|ogg|3gp|flac)).*?\]\]/gim;
 
     this.htmlImgTags = /<img src='([^']+)'/g;
-
-    this.codeBlock = /<code\b[^>]*>(.*?)<\/code>/gims;
 
     this.cardsToDelete = /^\s*(?:\n)(?:\^(\d{13}))(?:\n\s*?)?/gm;
 
